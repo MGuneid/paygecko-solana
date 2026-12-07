@@ -34,17 +34,33 @@ const MIME_TYPES = {
 
 const VALID_FIAT_CODES = new Set(SUPPORTED_FIATS.map((f) => f.code));
 
-const SECURITY_HEADERS = {
-  'X-Content-Type-Options': 'nosniff',
-  'X-Frame-Options': 'DENY',
-  'Referrer-Policy': 'no-referrer',
-  'Content-Security-Policy':
-    "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'",
-};
+function getSecurityHeaders(req) {
+  const spaceHost = String(process.env.SPACE_HOST || '').trim();
+  const isHttps =
+    Boolean(spaceHost) ||
+    Boolean(String(process.env.RENDER_EXTERNAL_URL || '').trim()) ||
+    String(req?.headers?.['x-forwarded-proto'] || '').toLowerCase() === 'https';
+  const frameAncestors = spaceHost
+    ? "frame-ancestors 'self' https://huggingface.co https://*.hf.space"
+    : "frame-ancestors 'none'";
+  const headers = {
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'Content-Security-Policy':
+      `default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; base-uri 'self'; form-action 'self'; ${frameAncestors}`,
+  };
+  if (!spaceHost) {
+    headers['X-Frame-Options'] = 'DENY';
+  }
+  if (isHttps) {
+    headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains';
+  }
+  return headers;
+}
 
 function sendJson(res, status, payload, extraHeaders = {}) {
   res.writeHead(status, {
-    ...SECURITY_HEADERS,
+    ...getSecurityHeaders(res.req),
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
     ...extraHeaders,
@@ -53,9 +69,38 @@ function sendJson(res, status, payload, extraHeaders = {}) {
 }
 
 function getClientIp(req) {
+  const behindTrustedProxy = Boolean(
+    String(process.env.SPACE_HOST || '').trim() ||
+    String(process.env.RENDER_EXTERNAL_URL || '').trim() ||
+    String(process.env.RENDER || '').trim(),
+  );
+  if (behindTrustedProxy) {
+    const xff = req.headers?.['x-forwarded-for'];
+    const rawXff = Array.isArray(xff) ? xff[xff.length - 1] : String(xff || '');
+    const parts = rawXff.split(',').map((s) => s.trim()).filter(Boolean);
+    for (let i = parts.length - 1; i >= 0; i -= 1) {
+      const ip = parts[i].startsWith('::ffff:') ? parts[i].slice(7) : parts[i];
+      if (net.isIP(ip)) return ip;
+    }
+  }
   const raw = String(req.socket?.remoteAddress || '').trim();
   const normalized = raw.startsWith('::ffff:') ? raw.slice(7) : raw;
   return net.isIP(normalized) ? normalized : 'unknown';
+}
+
+function isPrivateLanHost(hostname) {
+  if (!hostname) return false;
+  const h = hostname.toLowerCase();
+  if (h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]') return true;
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  if (!m) return false;
+  const a = Number(m[1]);
+  const b = Number(m[2]);
+  if (a === 10) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 169 && b === 254) return true;
+  return false;
 }
 
 function parseHttpOrigin(raw) {
@@ -81,9 +126,13 @@ export function isAllowedOrigin(req, extraAllowedOrigins = []) {
   }
 
   const hostHeader = req?.headers?.host;
-  if (parsed.protocol === 'https:' && typeof hostHeader === 'string' && hostHeader.trim()) {
+  if (
+    typeof hostHeader === 'string' &&
+    hostHeader.trim() &&
+    (parsed.protocol === 'https:' || (parsed.protocol === 'http:' && isPrivateLanHost(parsed.hostname)))
+  ) {
     try {
-      const reqHostUrl = new URL(`https://${hostHeader.trim()}`);
+      const reqHostUrl = new URL(`${parsed.protocol}//${hostHeader.trim()}`);
       if (
         !reqHostUrl.username &&
         !reqHostUrl.password &&
@@ -136,24 +185,38 @@ function readJsonBody(req, maxBytes = 16_384) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let total = 0;
+    let settled = false;
     req.on('data', (chunk) => {
+      if (settled) return;
       total += chunk.length;
       if (total > maxBytes) {
+        settled = true;
+        req.pause();
         reject(new MarketClientError('Request body too large (max 16 KB).', { status: 413, code: 'BODY_TOO_LARGE' }));
-        req.destroy();
         return;
       }
       chunks.push(chunk);
     });
     req.on('end', () => {
+      if (settled) return;
+      settled = true;
       try {
         const raw = Buffer.concat(chunks).toString('utf-8').trim();
-        resolve(raw ? JSON.parse(raw) : {});
+        const parsed = raw ? JSON.parse(raw) : {};
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          reject(new MarketClientError('Request body must be a JSON object.', { status: 400, code: 'INVALID_BODY' }));
+          return;
+        }
+        resolve(parsed);
       } catch {
         reject(new MarketClientError('Request body must be valid JSON.', { status: 400, code: 'INVALID_JSON' }));
       }
     });
-    req.on('error', (err) => reject(err));
+    req.on('error', (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    });
   });
 }
 
@@ -181,7 +244,7 @@ function serveStaticAsset(reqPath, res) {
     }
     const ext = path.extname(candidate).toLowerCase();
     res.writeHead(200, {
-      ...SECURITY_HEADERS,
+      ...getSecurityHeaders(res.req),
       'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
       'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=300',
     });
@@ -205,19 +268,30 @@ export function createPayGeckoServer({
       const reqUrl = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
       const pathname = reqUrl.pathname;
 
-      // Read-only Solana Actions / Blink metadata routes (CORS open per Actions spec)
-      if (pathname === '/actions.json' && req.method === 'GET') {
-        sendJson(
-          res,
-          200,
-          {
-            rules: [
-              { pathPattern: '/pay/**', apiPath: '/api/actions/pay/**' },
-              { pathPattern: '/**', apiPath: '/api/actions/pay' },
-            ],
-          },
-          { 'Access-Control-Allow-Origin': '*' },
-        );
+      // Read-only Solana Actions / Blink metadata preview routes (CORS open per Actions spec)
+      if (pathname === '/actions.json') {
+        const ajCorsHeaders = {
+          'Access-Control-Allow-Origin': '*',
+          'Access-Control-Allow-Methods': 'GET,OPTIONS',
+          'Access-Control-Allow-Headers': 'Content-Type,Authorization,Accept-Encoding',
+        };
+        if (req.method === 'OPTIONS') {
+          res.writeHead(204, { ...getSecurityHeaders(req), ...ajCorsHeaders });
+          res.end();
+          return;
+        }
+        if (req.method === 'GET') {
+          sendJson(
+            res,
+            200,
+            {
+              rules: [{ pathPattern: '/**', apiPath: '/api/actions/pay' }],
+            },
+            ajCorsHeaders,
+          );
+          return;
+        }
+        sendJson(res, 405, { error: 'Method not allowed on /actions.json.' }, ajCorsHeaders);
         return;
       }
 
@@ -230,24 +304,45 @@ export function createPayGeckoServer({
           'X-Blockchain-Ids': 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
         };
         if (req.method === 'OPTIONS') {
-          res.writeHead(204, { ...SECURITY_HEADERS, ...actionHeaders });
+          res.writeHead(204, { ...getSecurityHeaders(req), ...actionHeaders });
           res.end();
           return;
         }
         if (req.method === 'GET') {
+          const fiatParam = String(reqUrl.searchParams.get('fiat') || 'CAD').trim().toUpperCase();
+          if (!VALID_FIAT_CODES.has(fiatParam)) {
+            sendJson(
+              res,
+              400,
+              { error: `Unsupported fiat currency "${fiatParam}". Choose one of: ${[...VALID_FIAT_CODES].join(', ')}.` },
+              actionHeaders,
+            );
+            return;
+          }
+          const amountRaw = reqUrl.searchParams.get('amount');
+          const amountParam = amountRaw === null || amountRaw === '' ? 25 : Number(amountRaw);
+          if (!Number.isFinite(amountParam) || amountParam < 0.01 || amountParam > 1_000_000_000) {
+            sendJson(
+              res,
+              400,
+              { error: 'Invoice fiat amount must be between 0.01 and 1,000,000,000.' },
+              actionHeaders,
+            );
+            return;
+          }
           const portHint = req.socket?.localPort || 3104;
           const baseUrl = resolveRequestBaseUrl(req, portHint);
           const meta = buildSolanaActionMetadata({
             baseUrl,
             merchant: reqUrl.searchParams.get('merchant') || '',
-            fiat: reqUrl.searchParams.get('fiat') || 'CAD',
-            amount: Number(reqUrl.searchParams.get('amount') || 25),
-            label: reqUrl.searchParams.get('label') || 'PayGecko Merchant',
+            fiat: fiatParam,
+            amount: amountParam,
+            label: String(reqUrl.searchParams.get('label') || 'PayGecko Merchant').trim().slice(0, 64),
           });
           sendJson(res, 200, meta, actionHeaders);
           return;
         }
-        sendJson(res, 405, { error: 'Method not allowed on read-only Blink preview route.' }, actionHeaders);
+        sendJson(res, 405, { error: 'Method not allowed on read-only Blink metadata preview route.' }, actionHeaders);
         return;
       }
 
@@ -327,9 +422,9 @@ export function createPayGeckoServer({
             });
             return;
           }
-          if (!Number.isFinite(fiatAmount) || fiatAmount <= 0 || fiatAmount > 1_000_000_000) {
+          if (!Number.isFinite(fiatAmount) || fiatAmount < 0.01 || fiatAmount > 1_000_000_000) {
             sendJson(res, 400, {
-              error: 'Invoice fiat amount must be a positive number up to 1,000,000,000.',
+              error: 'Invoice fiat amount must be between 0.01 and 1,000,000,000.',
             });
             return;
           }
@@ -365,16 +460,42 @@ export function createPayGeckoServer({
           });
 
           const tokenAmountFormatted = formatTokenAmount(jupiterQuote.tokenAmount, tokenInfo.decimals);
-          const solanaPayUri = buildSolanaPayUri({
-            merchantAddress,
-            tokenMint: payTokenMint,
-            tokenAmount: jupiterQuote.tokenAmount,
-            decimals: tokenInfo.decimals,
-            label,
-            message: `Invoice ${fiatAmount} ${fiatCurrency} (~${conversion.invoiceUsdcDisplay} USDC)`,
-            memo,
-          });
-          const qrSvg = renderQrSvg(solanaPayUri, { size: 228, margin: 3 });
+          let solanaPayUri = null;
+          let qrSvg = null;
+          if (safety.status !== 'BLOCKED') {
+            const QR_MAX_BYTES = 287;
+            const uriArgs = {
+              merchantAddress,
+              tokenMint: payTokenMint,
+              tokenAmount: jupiterQuote.tokenAmount,
+              decimals: tokenInfo.decimals,
+              label,
+              memo,
+            };
+            const fullMessage = `Invoice ${fiatAmount} ${fiatCurrency} (~${conversion.invoiceUsdcDisplay} USDC)`;
+            const byteLen = (s) => Buffer.byteLength(s, 'utf8');
+            solanaPayUri = buildSolanaPayUri({ ...uriArgs, message: fullMessage });
+            if (byteLen(solanaPayUri) > QR_MAX_BYTES) {
+              solanaPayUri = buildSolanaPayUri({ ...uriArgs, message: '' });
+            }
+            if (byteLen(solanaPayUri) > QR_MAX_BYTES) {
+              solanaPayUri = buildSolanaPayUri({ ...uriArgs, message: '', memo: '' });
+            }
+            if (byteLen(solanaPayUri) > QR_MAX_BYTES) {
+              const chars = Array.from(label);
+              while (chars.length > 0 && byteLen(solanaPayUri) > QR_MAX_BYTES) {
+                chars.pop();
+                solanaPayUri = buildSolanaPayUri({ ...uriArgs, label: chars.join(''), message: '', memo: '' });
+              }
+            }
+            if (byteLen(solanaPayUri) > QR_MAX_BYTES) {
+              sendJson(res, 400, {
+                error: 'Merchant name is too long to fit inside a Version 12 Solana Pay QR code (max 287 bytes). Shorten it and try again.',
+              });
+              return;
+            }
+            qrSvg = renderQrSvg(solanaPayUri, { size: 228, margin: 4 });
+          }
 
           const baseUrl = resolveRequestBaseUrl(req, req.socket?.localPort || 3104);
           const blinkActionUrl = `${baseUrl}/api/actions/pay?merchant=${encodeURIComponent(merchantAddress)}&fiat=${encodeURIComponent(fiatCurrency)}&amount=${encodeURIComponent(String(fiatAmount))}&label=${encodeURIComponent(label)}`;
@@ -424,10 +545,11 @@ export function createPayGeckoServer({
       serveStaticAsset(pathname, res);
     } catch (err) {
       if (err instanceof MarketClientError) {
-        sendJson(res, err.status || 502, { error: err.message, code: err.code });
+        const extra = err.code === 'BODY_TOO_LARGE' ? { Connection: 'close' } : {};
+        sendJson(res, err.status || 502, { error: err.message, code: err.code }, extra);
         return;
       }
-      if (err instanceof RangeError || err instanceof TypeError) {
+      if (err instanceof RangeError) {
         sendJson(res, 400, { error: err.message });
         return;
       }

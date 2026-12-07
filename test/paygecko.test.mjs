@@ -346,7 +346,7 @@ test('11. FiatAndTokenClient skips Jupiter swap for direct USDC payments', async
   assert.equal(q.priceImpactPct, 0);
 });
 
-test('12. buildSolanaActionMetadata produces valid Solana Actions payload', () => {
+test('12. buildSolanaActionMetadata produces valid read-only Solana Actions preview metadata', () => {
   const meta = buildSolanaActionMetadata({
     baseUrl: 'https://paygecko.example',
     merchant: VALID_MERCHANT,
@@ -355,9 +355,11 @@ test('12. buildSolanaActionMetadata produces valid Solana Actions payload', () =
     label: 'Maple Coffee',
   });
   assert.equal(meta.type, 'action');
+  assert.equal(meta.previewOnly, true);
+  assert.equal(meta.links, undefined);
   assert.ok(meta.title.includes('15 CAD'));
+  assert.ok(meta.description.includes('Blink metadata preview only'));
   assert.ok(meta.description.includes('Powered by CoinGecko API'));
-  assert.ok(meta.links.actions[0].href.startsWith('https://paygecko.example/api/actions/pay?'));
 });
 
 test('13. HTTP server serves index with CoinGecko attribution, /api/health, /actions.json, and /api/actions/pay', async () => {
@@ -541,6 +543,224 @@ test('18. Live smoke test: PayGecko server pulls live CoinGecko FX, token safety
     assert.ok(data.solanaPayUri.startsWith(`solana:${VALID_MERCHANT}?amount=`));
     assert.ok(data.qrSvg.startsWith('<svg '));
     assert.equal(data.attribution.label, 'Powered by CoinGecko API');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('19. formatTokenAmount respects 0/1 decimals and ISO/IEC 18004 BCH(15,5) format & timing checks pass', () => {
+  assert.equal(formatTokenAmount(42, 0), '42');
+  assert.equal(formatTokenAmount(42.9, 0), '43');
+  assert.equal(formatTokenAmount(1.5, 1), '1.5');
+  assert.equal(formatTokenAmount(0.004, 6), '0.004');
+
+  for (const payload of ['A', 'https://www.coingecko.com', 'B'.repeat(287)]) {
+    const mat = encodeQrMatrix(payload);
+    const sz = mat.size;
+    assert.equal(mat.modules[4 * mat.version + 9][8], 1);
+    for (let i = 8; i <= sz - 9; i += 1) {
+      const expected = i % 2 === 0 ? 1 : 0;
+      assert.equal(mat.modules[6][i], expected);
+      assert.equal(mat.modules[i][6], expected);
+    }
+    const bits = [];
+    for (let i = 0; i <= 5; i += 1) bits.push(mat.modules[8][i]);
+    bits.push(mat.modules[8][7]);
+    bits.push(mat.modules[8][8]);
+    bits.push(mat.modules[7][8]);
+    for (let r = 5; r >= 0; r -= 1) bits.push(mat.modules[r][8]);
+    const fmt = bits.reduce((acc, b) => (acc << 1) | (b & 1), 0) ^ 0x5412;
+    let rem = fmt;
+    for (let b = 14; b >= 10; b -= 1) {
+      if ((rem >> b) & 1) rem ^= 0x537 << (b - 10);
+    }
+    assert.equal(rem & 0x3ff, 0);
+  }
+});
+
+test('20. QR URI compaction handles 64-char label+memo and non-ASCII labels under 287 UTF-8 bytes', async () => {
+  const fake = makeFakeFetch();
+  const client = new FiatAndTokenClient({ fetchImpl: fake.impl });
+  const server = createPayGeckoServer({ client });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const base = `http://127.0.0.1:${server.address().port}`;
+    for (const [label, memo] of [
+      ['M'.repeat(64), 'N'.repeat(64)],
+      ['東京カフェ渋谷本店決済テストショップ名', '注文12345'],
+    ]) {
+      const res = await fetch(`${base}/api/quote`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          merchantAddress: VALID_MERCHANT,
+          fiatCurrency: 'CAD',
+          fiatAmount: 8.5,
+          payTokenMint: VALID_JUP_MINT,
+          label,
+          memo,
+        }),
+      });
+      assert.equal(res.status, 200);
+      const data = await res.json();
+      assert.ok(Buffer.byteLength(data.solanaPayUri, 'utf8') <= 287);
+      assert.ok(data.qrSvg.startsWith('<svg '));
+    }
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('21. BLOCKED quotes withhold QR/URI and quoteUnderfunded ExactIn routes are blocked', async () => {
+  const thinEval = evaluateCheckoutSafety({
+    invoiceUsdc: 50,
+    tokenInfo: { topPoolLiquidityUsd: 250_000, isHoneypot: false },
+    jupiterQuote: { quoteUnderfunded: true, outUsdc: 20, priceImpactPct: 0.4 },
+  });
+  assert.equal(thinEval.status, 'BLOCKED');
+
+  const baseFake = makeFakeFetch();
+  const client = new FiatAndTokenClient({
+    fetchImpl: async (url, opts) => {
+      const u = String(url);
+      if (u.includes(`/tokens/${VALID_JUP_MINT}/pools`)) {
+        return new Response(
+          JSON.stringify({
+            data: [{ attributes: { address: 'thin', name: 'Thin Pool', reserve_in_usd: '1200' } }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return baseFake.impl(url, opts);
+    },
+  });
+  const server = createPayGeckoServer({ client });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const res = await fetch(`${base}/api/quote`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        merchantAddress: VALID_MERCHANT,
+        fiatCurrency: 'CAD',
+        fiatAmount: 10,
+        payTokenMint: VALID_JUP_MINT,
+      }),
+    });
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.equal(data.safety.status, 'BLOCKED');
+    assert.equal(data.qrSvg, null);
+    assert.equal(data.solanaPayUri, null);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('22. /actions.json supports OPTIONS without dead /pay rule and /api/actions/pay validates fiat & amount', async () => {
+  const fake = makeFakeFetch();
+  const client = new FiatAndTokenClient({ fetchImpl: fake.impl });
+  const server = createPayGeckoServer({ client });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const optRes = await fetch(`${base}/actions.json`, { method: 'OPTIONS' });
+    assert.equal(optRes.status, 204);
+    assert.equal(optRes.headers.get('access-control-allow-origin'), '*');
+
+    const ajRes = await fetch(`${base}/actions.json`);
+    const aj = await ajRes.json();
+    assert.equal(aj.rules.some((r) => r.pathPattern.includes('/pay/')), false);
+
+    const badFiat = await fetch(`${base}/api/actions/pay?merchant=${VALID_MERCHANT}&fiat=FREE&amount=25`);
+    assert.equal(badFiat.status, 400);
+
+    const badAmt = await fetch(`${base}/api/actions/pay?merchant=${VALID_MERCHANT}&fiat=CAD&amount=0.00001`);
+    assert.equal(badAmt.status, 400);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('23. SPACE_HOST headers, proxy XFF rate limiting, and private LAN HTTP origins behave safely', async () => {
+  const prevSpace = process.env.SPACE_HOST;
+  try {
+    process.env.SPACE_HOST = 'paygecko-demo.hf.space';
+    assert.equal(isAllowedOrigin({ headers: { origin: 'http://192.168.1.50:7860', host: '192.168.1.50:7860' } }), true);
+    assert.equal(isAllowedOrigin({ headers: { origin: 'http://custom.app', host: 'custom.app' } }), false);
+
+    const fake = makeFakeFetch();
+    const client = new FiatAndTokenClient({ fetchImpl: fake.impl });
+    const server = createPayGeckoServer({ client, rateLimitRpm: 1 });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const base = `http://127.0.0.1:${server.address().port}`;
+      const hRes = await fetch(`${base}/api/health`);
+      assert.equal(hRes.headers.get('x-frame-options'), null);
+      assert.ok(hRes.headers.get('content-security-policy').includes('https://huggingface.co'));
+      assert.ok(hRes.headers.get('content-security-policy').includes("base-uri 'self'"));
+      assert.ok(hRes.headers.get('strict-transport-security').includes('max-age=31536000'));
+
+      const makeQuoteReq = (xff) =>
+        fetch(`${base}/api/quote`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': xff },
+          body: JSON.stringify({
+            merchantAddress: VALID_MERCHANT,
+            fiatCurrency: 'CAD',
+            fiatAmount: 10,
+            payTokenMint: VALID_JUP_MINT,
+          }),
+        });
+
+      const a = await makeQuoteReq('1.1.1.1, 198.51.100.10');
+      const b = await makeQuoteReq('1.1.1.1, 198.51.100.11');
+      const c = await makeQuoteReq('9.9.9.9, 198.51.100.10');
+      assert.equal(a.status, 200);
+      assert.equal(b.status, 200);
+      assert.equal(c.status, 429);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  } finally {
+    if (prevSpace === undefined) delete process.env.SPACE_HOST;
+    else process.env.SPACE_HOST = prevSpace;
+  }
+});
+
+test('24. null JSON body returns 400, >16KB body returns HTTP 413 JSON cleanly, and upstream errors redact secrets/URLs', async () => {
+  const clientWithErr = new FiatAndTokenClient({
+    fetchImpl: async () => new Response('sensitive upstream body dump', { status: 500 }),
+  });
+  await assert.rejects(
+    () => clientWithErr.coingeckoGet('/simple/price?secret_token=abc'),
+    (err) => err.status === 502 && !err.message.includes('secret_token') && !err.message.includes('sensitive upstream'),
+  );
+
+  const fake = makeFakeFetch();
+  const client = new FiatAndTokenClient({ fetchImpl: fake.impl });
+  const server = createPayGeckoServer({ client });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const nullRes = await fetch(`${base}/api/quote`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: 'null',
+    });
+    assert.equal(nullRes.status, 400);
+    const nullData = await nullRes.json();
+    assert.equal(nullData.code, 'INVALID_BODY');
+
+    const bigRes = await fetch(`${base}/api/quote`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pad: 'x'.repeat(20_000) }),
+    });
+    assert.equal(bigRes.status, 413);
+    const bigData = await bigRes.json();
+    assert.equal(bigData.code, 'BODY_TOO_LARGE');
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

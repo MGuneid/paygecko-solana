@@ -51,21 +51,32 @@ function renderQuote(data) {
 
   el('pay-amount-hero').textContent = `${data.jupiterQuote.tokenAmountFormatted} ${data.token.symbol}`;
   el('usdc-settlement-line').textContent =
-    `Merchant receives ~${data.conversion.invoiceUsdcDisplay.toFixed(2)} USDC (from ${data.conversion.fiatSymbol}${data.conversion.fiatAmount} ${data.conversion.fiatCurrency})`;
+    `Merchant receives ${data.jupiterQuote.tokenAmountFormatted} ${data.token.symbol} (worth ~${data.conversion.invoiceUsdcDisplay.toFixed(2)} USDC at live Jupiter quote; from ${data.conversion.fiatSymbol}${data.conversion.fiatAmount} ${data.conversion.fiatCurrency})`;
+  const unitPrice = Number(data.token.priceUsd || 0);
+  const priceDisplay = unitPrice > 0 && unitPrice < 0.01 ? unitPrice.toPrecision(4) : unitPrice.toFixed(4);
   el('fx-rate-line').textContent =
-    `Live CoinGecko FX: 1 USDC = ${data.conversion.fiatPerUsdc.toLocaleString()} ${data.conversion.fiatCurrency} · 1 ${data.token.symbol} = $${data.token.priceUsd.toFixed(4)} USD`;
+    `Live CoinGecko FX: 1 USDC = ${data.conversion.fiatPerUsdc.toLocaleString()} ${data.conversion.fiatCurrency} · 1 ${data.token.symbol} = $${priceDisplay} USD`;
 
   // Render QR SVG safely via <img> data URI (zero inline script execution risk)
   const qrContainer = el('qr-container');
   qrContainer.textContent = '';
-  const img = document.createElement('img');
-  img.alt = 'Solana Pay QR Code';
-  img.width = 216;
-  img.height = 216;
-  img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(data.qrSvg)}`;
-  qrContainer.appendChild(img);
-
-  el('solana-pay-uri').value = data.solanaPayUri;
+  if (data.qrSvg && data.solanaPayUri) {
+    const img = document.createElement('img');
+    img.alt = 'Solana Pay QR Code';
+    img.width = 216;
+    img.height = 216;
+    img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(data.qrSvg)}`;
+    qrContainer.appendChild(img);
+    el('solana-pay-uri').value = data.solanaPayUri;
+    el('copy-uri-btn').disabled = false;
+  } else {
+    const span = document.createElement('span');
+    span.className = 'muted';
+    span.textContent = 'QR withheld — payment blocked by safety check';
+    qrContainer.appendChild(span);
+    el('solana-pay-uri').value = '';
+    el('copy-uri-btn').disabled = true;
+  }
   el('liquidity-metric').textContent = formatUsd(data.token.topPoolLiquidityUsd);
   el('impact-metric').textContent =
     data.jupiterQuote.priceImpactPct === null
@@ -168,7 +179,7 @@ async function init() {
   el('toggle-blink-btn').addEventListener('click', () => {
     const box = el('blink-preview-box');
     const hidden = box.classList.toggle('hidden');
-    el('toggle-blink-btn').textContent = hidden ? 'Show Blink JSON' : 'Hide Blink JSON';
+    el('toggle-blink-btn').textContent = hidden ? 'Show Blink JSON Preview' : 'Hide Blink JSON Preview';
     if (!hidden && lastBlinkMetadata) {
       box.textContent = JSON.stringify(lastBlinkMetadata, null, 2);
     }

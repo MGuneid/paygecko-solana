@@ -113,8 +113,15 @@ export class FiatAndTokenClient {
           continue;
         }
         if (!res.ok) {
-          const text = await res.text().catch(() => '');
-          throw new MarketClientError(`Upstream HTTP ${res.status} for ${url}: ${text.slice(0, 160)}`, {
+          await res.text().catch(() => '');
+          let safeTarget = 'upstream provider';
+          try {
+            const parsed = new URL(url);
+            safeTarget = `${parsed.hostname}${parsed.pathname}`;
+          } catch {
+            // keep generic label
+          }
+          throw new MarketClientError(`Upstream HTTP ${res.status} from ${safeTarget}.`, {
             status: res.status === 404 ? 404 : 502,
             code: `HTTP_${res.status}`,
           });
@@ -127,7 +134,14 @@ export class FiatAndTokenClient {
           await new Promise((r) => setTimeout(r, 250 * attempt));
           continue;
         }
-        throw new MarketClientError(`Upstream fetch failed for ${url}: ${err?.message || err}`, {
+        let safeTarget = 'upstream provider';
+        try {
+          const parsed = new URL(url);
+          safeTarget = `${parsed.hostname}${parsed.pathname}`;
+        } catch {
+          // keep generic label
+        }
+        throw new MarketClientError(`Upstream fetch failed for ${safeTarget}: ${err?.message || 'network error'}`, {
           status: 502,
           code: 'NETWORK_ERROR',
         });
@@ -305,6 +319,7 @@ export class FiatAndTokenClient {
       name: String(attr.name || preset?.name || cleanMint.slice(0, 8)),
       decimals,
       isNativeSol: cleanMint === SOL_MINT,
+      isVerifiedPreset: Boolean(preset),
       isStablecoin: Boolean(preset?.isStablecoin),
       priceUsd,
       volume24hUsd: toNum(attr.volume_usd?.h24),
@@ -381,6 +396,7 @@ export class FiatAndTokenClient {
       const q = await this._fetchJsonWithRetry(exactInUrl, {}, 1);
       const inAtomic = Number(q?.inAmount || estInAtomic);
       const outAtomic = Number(q?.outAmount || 0);
+      const outUsdc = outAtomic / 1_000_000;
       const routeLabels = (q?.routePlan || [])
         .map((rp) => rp?.swapInfo?.label)
         .filter(Boolean);
@@ -390,7 +406,8 @@ export class FiatAndTokenClient {
         inAmountAtomic: String(q?.inAmount || estInAtomic),
         outAmountAtomic: String(q?.outAmount || 0),
         tokenAmount: inAtomic / scale,
-        outUsdc: outAtomic / 1_000_000,
+        outUsdc,
+        quoteUnderfunded: outUsdc <= 0 || outUsdc < invoiceUsdc * 0.9,
         priceImpactPct: Math.abs(toNum(q?.priceImpactPct)) * 100,
         routeLabels: routeLabels.length ? [...new Set(routeLabels)] : ['Jupiter Aggregated'],
         quoteEndpoint: '/swap/v1/quote?swapMode=ExactIn',

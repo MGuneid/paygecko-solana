@@ -38,7 +38,7 @@
             <span class="step-num">1</span>
             <div>
               <h2>Merchant Invoice</h2>
-              <p class="muted">Set your local price &amp; Solana USDC settlement address.</p>
+              <p class="muted">Set your local price &amp; Solana wallet address.</p>
             </div>
           </div>
 
@@ -75,7 +75,7 @@
             </div>
 
             <label class="field">
-              <span>Merchant Solana Wallet (Receives USDC)</span>
+              <span>Merchant Solana Wallet (receives customer's token)</span>
               <input
                 id="merchant-address"
                 type="text"
@@ -147,7 +147,7 @@
               </label>
               <div class="btn-row">
                 <button type="button" id="copy-uri-btn" class="btn-secondary">Copy Solana Pay Link</button>
-                <button type="button" id="toggle-blink-btn" class="btn-ghost">Show Blink JSON</button>
+                <button type="button" id="toggle-blink-btn" class="btn-ghost">Show Blink JSON Preview</button>
               </div>
               <pre id="blink-preview-box" class="blink-box hidden"></pre>
             </div>
@@ -163,7 +163,7 @@
               <strong id="impact-metric" class="metric-v">—</strong>
             </div>
             <div class="metric-tile">
-              <span class="metric-k">Settlement Route</span>
+              <span class="metric-k">Valuation &amp; Quote Route</span>
               <strong id="route-metric" class="metric-v">—</strong>
             </div>
           </div>
@@ -178,7 +178,7 @@
 
     <footer class="footer">
       <div>
-        <strong>Read-Only Checkout Preview:</strong> Generates standard Solana Pay URIs &amp; Actions metadata without storing wallet keys or signing live transactions.
+        <strong>Read-Only Checkout &amp; Blink Metadata Preview:</strong> Generates standard Solana Pay URIs &amp; read-only Actions preview metadata without storing wallet keys, executing swaps, or signing live transactions.
       </div>
       <div>
         <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer">Powered by CoinGecko API</a>

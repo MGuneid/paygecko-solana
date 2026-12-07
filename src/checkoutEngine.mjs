@@ -14,7 +14,9 @@ export function isValidSolanaAddress(address) {
 export function formatTokenAmount(amount, decimals = 6) {
   const num = Number(amount);
   if (!Number.isFinite(num) || num <= 0) return '0';
-  const maxDp = Math.min(Math.max(Number(decimals) || 6, 2), 9);
+  const decNum = Number(decimals);
+  const parsedDecimals = Number.isInteger(decNum) && decNum >= 0 ? decNum : 6;
+  const maxDp = Math.min(parsedDecimals, 9);
   const fixed = num.toFixed(maxDp);
   return fixed.replace(/\.?0+$/, '');
 }
@@ -52,6 +54,13 @@ export function evaluateCheckoutSafety({ invoiceUsdc, tokenInfo, jupiterQuote })
 
   if (tokenInfo?.isHoneypot === true) {
     blockers.push('Token is flagged as a sell-trap / honeypot on CoinGecko.');
+  } else if (
+    tokenInfo?.isHoneypot === null &&
+    !tokenInfo?.isVerifiedPreset &&
+    !tokenInfo?.isNativeSol &&
+    !tokenInfo?.isStablecoin
+  ) {
+    cautions.push('CoinGecko honeypot verdict is unavailable for this unverified mint; inspect token carefully.');
   }
   if (!Number.isFinite(liquidityUsd) || liquidityUsd <= 0) {
     blockers.push('No active Solana pool liquidity found on CoinGecko.');
@@ -68,7 +77,9 @@ export function evaluateCheckoutSafety({ invoiceUsdc, tokenInfo, jupiterQuote })
   }
 
   if (jupiterQuote?.quoteError && !jupiterQuote?.isDirectUsdc) {
-    blockers.push('No safe Jupiter swap route to settle merchant in USDC.');
+    blockers.push('No safe Jupiter token-to-USDC swap route available.');
+  } else if (jupiterQuote?.quoteUnderfunded && !jupiterQuote?.isDirectUsdc) {
+    blockers.push('Quoted swap output in USDC falls materially below the invoice target.');
   } else if (priceImpactPct !== null && Number.isFinite(priceImpactPct)) {
     if (priceImpactPct >= 5) {
       blockers.push(`Swap slippage / price impact is too high (${priceImpactPct.toFixed(2)}% >= 5%).`);
@@ -92,7 +103,7 @@ export function evaluateCheckoutSafety({ invoiceUsdc, tokenInfo, jupiterQuote })
       positives.push('Freeze authority disabled.');
     }
   } else {
-    positives.push('Regulated stablecoin settlement path.');
+    positives.push('Regulated stablecoin payment path.');
   }
 
   if (Number(invoiceUsdc) > 0 && liquidityUsd > 0 && Number(invoiceUsdc) / liquidityUsd >= 0.05) {
@@ -180,24 +191,13 @@ export function buildSolanaActionMetadata({
   return {
     type: 'action',
     icon: `${cleanBase}${iconPath}`,
-    title: `${safeLabel} — Pay ${amt} ${cleanFiat}`,
-    description: `Read-only Solana Blink checkout preview priced in ${cleanFiat} via live CoinGecko FX and Jupiter Lite routing. Powered by CoinGecko API.`,
+    title: `${safeLabel} — Pay ${amt} ${cleanFiat} (Preview)`,
+    description: `Blink metadata preview only (read-only): invoice valued in ${cleanFiat} via live CoinGecko FX and Jupiter Lite routing. Powered by CoinGecko API.`,
     label: `Preview ${amt} ${cleanFiat} Quote`,
-    links: {
-      actions: [
-        {
-          type: 'post',
-          label: `Quote in ${cleanFiat} with any Solana token`,
-          href: `${cleanBase}/api/actions/pay?merchant=${encodeURIComponent(validMerchant)}&fiat=${encodeURIComponent(cleanFiat)}&amount=${encodeURIComponent(String(amt))}&mint={mint}`,
-          parameters: [
-            {
-              name: 'mint',
-              label: 'Customer payment token mint (default SOL)',
-              required: false,
-            },
-          ],
-        },
-      ],
-    },
+    previewOnly: true,
+    checkoutUrl: `${cleanBase}/`,
+    merchant: validMerchant,
+    fiat: cleanFiat,
+    amount: amt,
   };
 }
