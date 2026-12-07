@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PayGecko — Pay with Any Solana Token</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand-wrap">
+        <img src="/icon.svg" alt="PayGecko icon" class="brand-logo" width="36" height="36" />
+        <div>
+          <div class="brand-title">PayGecko</div>
+          <div class="brand-sub">Price in local currency · Pay safely in any Solana token</div>
+        </div>
+      </div>
+      <div class="top-badges">
+        <span id="tier-pill" class="pill">Tier: checking…</span>
+        <a
+          class="cg-badge"
+          href="https://www.coingecko.com/en/api"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Powered by CoinGecko API
+        </a>
+      </div>
+    </header>
+
+    <main class="container">
+      <div id="error-banner" class="error-banner hidden" role="alert"></div>
+
+      <section class="grid-two">
+        <!-- Card 1: Merchant Invoice -->
+        <article class="card">
+          <div class="card-head">
+            <span class="step-num">1</span>
+            <div>
+              <h2>Merchant Invoice</h2>
+              <p class="muted">Set your local price &amp; Solana USDC settlement address.</p>
+            </div>
+          </div>
+
+          <div class="preset-row">
+            <button type="button" id="sample-coffee-btn" class="btn-ghost">Sample: CA$8.50 Coffee</button>
+            <button type="button" id="sample-freelance-btn" class="btn-ghost">Sample: €120 Design Invoice</button>
+          </div>
+
+          <form id="checkout-form" class="form-stack">
+            <label class="field">
+              <span>Merchant Name</span>
+              <input id="merchant-label" type="text" maxlength="64" value="Maple Roasters Calgary" required />
+            </label>
+
+            <div class="row-split">
+              <label class="field">
+                <span>Invoice Amount</span>
+                <input id="fiat-amount" type="number" step="0.01" min="0.01" value="25.00" required />
+              </label>
+              <label class="field">
+                <span>Local Currency</span>
+                <select id="fiat-currency">
+                  <option value="CAD" selected>CAD (CA$)</option>
+                  <option value="USD">USD ($)</option>
+                  <option value="EUR">EUR (€)</option>
+                  <option value="GBP">GBP (£)</option>
+                  <option value="AUD">AUD (A$)</option>
+                  <option value="JPY">JPY (¥)</option>
+                  <option value="NGN">NGN (₦)</option>
+                  <option value="PHP">PHP (₱)</option>
+                  <option value="MYR">MYR (RM)</option>
+                </select>
+              </label>
+            </div>
+
+            <label class="field">
+              <span>Merchant Solana Wallet (Receives USDC)</span>
+              <input
+                id="merchant-address"
+                type="text"
+                value="9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin"
+                placeholder="Solana Base58 wallet address"
+                required
+              />
+            </label>
+
+            <label class="field">
+              <span>Customer Pays With</span>
+              <select id="pay-token-select">
+                <option value="So11111111111111111111111111111111111111112">SOL — Solana</option>
+              </select>
+            </label>
+
+            <label class="field">
+              <span>Or Custom Solana Token Mint (Optional)</span>
+              <input
+                id="custom-mint-input"
+                type="text"
+                placeholder="Paste any Solana SPL mint address to check safety & quote"
+              />
+            </label>
+
+            <label class="field">
+              <span>Receipt Note / Memo (Optional)</span>
+              <input id="memo-input" type="text" maxlength="64" placeholder="Order #1042" />
+            </label>
+
+            <button type="submit" id="generate-quote-btn" class="btn-primary">
+              Calculate Live Quote &amp; Safety Check
+            </button>
+          </form>
+        </article>
+
+        <!-- Card 2: Customer Pay Card -->
+        <article class="card pay-card">
+          <div class="card-head">
+            <span class="step-num">2</span>
+            <div>
+              <h2>Customer Pay Card</h2>
+              <p class="muted">Live CoinGecko FX + Jupiter swap route + pre-pay safety verdict.</p>
+            </div>
+          </div>
+
+          <div id="safety-badge" class="safety-box tone-neutral">
+            <div id="safety-headline" class="safety-title">Ready for Live Quote</div>
+            <ul id="safety-reasons" class="safety-list">
+              <li>Enter an invoice amount and choose any Solana token to verify safety and generate a Solana Pay QR code.</li>
+            </ul>
+          </div>
+
+          <div class="hero-quote">
+            <div class="hero-label">Customer Total to Pay</div>
+            <div id="pay-amount-hero" class="hero-amount">—</div>
+            <div id="usdc-settlement-line" class="hero-sub">Merchant receives: —</div>
+            <div id="fx-rate-line" class="hero-sub">Live CoinGecko FX: —</div>
+          </div>
+
+          <div class="qr-panel">
+            <div id="qr-container" class="qr-box">
+              <span class="muted">QR code renders on live quote</span>
+            </div>
+            <div class="qr-actions">
+              <label class="field">
+                <span>Solana Pay URI (Scan or Copy to Wallet)</span>
+                <input id="solana-pay-uri" type="text" readonly value="" placeholder="solana:..." />
+              </label>
+              <div class="btn-row">
+                <button type="button" id="copy-uri-btn" class="btn-secondary">Copy Solana Pay Link</button>
+                <button type="button" id="toggle-blink-btn" class="btn-ghost">Show Blink JSON</button>
+              </div>
+              <pre id="blink-preview-box" class="blink-box hidden"></pre>
+            </div>
+          </div>
+
+          <div class="metrics-grid">
+            <div class="metric-tile">
+              <span class="metric-k">Pool Liquidity</span>
+              <strong id="liquidity-metric" class="metric-v">—</strong>
+            </div>
+            <div class="metric-tile">
+              <span class="metric-k">Swap Slippage Impact</span>
+              <strong id="impact-metric" class="metric-v">—</strong>
+            </div>
+            <div class="metric-tile">
+              <span class="metric-k">Settlement Route</span>
+              <strong id="route-metric" class="metric-v">—</strong>
+            </div>
+          </div>
+
+          <div class="provenance-row">
+            <span>CoinGecko &amp; Quote Endpoints:</span>
+            <code id="endpoints-list">—</code>
+          </div>
+        </article>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div>
+        <strong>Read-Only Checkout Preview:</strong> Generates standard Solana Pay URIs &amp; Actions metadata without storing wallet keys or signing live transactions.
+      </div>
+      <div>
+        <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer">Powered by CoinGecko API</a>
+      </div>
+    </footer>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>
