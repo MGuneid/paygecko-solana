@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: paygecko-solana
+    runtime: node
+    plan: free
+    buildCommand: node --version
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: HOST
+        value: 0.0.0.0
+      - key: COINGECKO_API_TIER
+        value: demo
+      - key: COINGECKO_API_KEY
+        sync: false
+      - key: RATE_LIMIT_RPM
+        value: "60"
