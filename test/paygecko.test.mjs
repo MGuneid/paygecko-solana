@@ -241,6 +241,12 @@ test('8. encodeQrMatrix & renderQrSvg produce valid, deterministic QR matrices i
   }
   // Dark module at (4*ver + 9, 8)
   assert.equal(shortMat.modules[4 * shortMat.version + 9][8], 1);
+  // ISO/IEC 18004 MSB-first format bit parity between Copy 1 and Copy 2
+  const sz = shortMat.size;
+  assert.equal(shortMat.modules[8][0], shortMat.modules[sz - 1][8]);
+  assert.equal(shortMat.modules[8][7], shortMat.modules[sz - 7][8]);
+  assert.equal(shortMat.modules[8][8], shortMat.modules[8][sz - 8]);
+  assert.equal(shortMat.modules[0][8], shortMat.modules[8][sz - 1]);
 
   const longUri = buildSolanaPayUri({
     merchantAddress: VALID_MERCHANT,

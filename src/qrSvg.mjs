@@ -284,23 +284,31 @@ function createBaseMatrix(version) {
 
 function applyFormatBits(modules, size, maskPattern) {
   const fmt = computeFormatBits(maskPattern);
-  // First copy around top-left finder
-  for (let i = 0; i <= 5; i += 1) {
-    modules[8][i] = (fmt >>> i) & 1;
-  }
-  modules[8][7] = (fmt >>> 6) & 1;
-  modules[8][8] = (fmt >>> 7) & 1;
-  modules[7][8] = (fmt >>> 8) & 1;
-  for (let i = 9; i < 15; i += 1) {
-    modules[14 - i][8] = (fmt >>> i) & 1;
-  }
+  const bit = (pos) => (fmt >>> pos) & 1; // pos 14 = MSB, pos 0 = LSB
 
-  // Second copy around bottom-left and top-right finders
-  for (let i = 0; i <= 7; i += 1) {
-    modules[size - 1 - i][8] = (fmt >>> i) & 1;
+  // Copy 1: around top-left finder (MSB at (8,0) -> LSB at (0,8))
+  modules[8][0] = bit(14);
+  modules[8][1] = bit(13);
+  modules[8][2] = bit(12);
+  modules[8][3] = bit(11);
+  modules[8][4] = bit(10);
+  modules[8][5] = bit(9);
+  modules[8][7] = bit(8);
+  modules[8][8] = bit(7);
+  modules[7][8] = bit(6);
+  modules[5][8] = bit(5);
+  modules[4][8] = bit(4);
+  modules[3][8] = bit(3);
+  modules[2][8] = bit(2);
+  modules[1][8] = bit(1);
+  modules[0][8] = bit(0);
+
+  // Copy 2: bottom-left col 8 (bits 14..8) + top-right row 8 (bits 7..0)
+  for (let i = 0; i < 7; i += 1) {
+    modules[size - 1 - i][8] = bit(14 - i);
   }
-  for (let i = 8; i < 15; i += 1) {
-    modules[8][size - 15 + i] = (fmt >>> i) & 1;
+  for (let i = 0; i < 8; i += 1) {
+    modules[8][size - 8 + i] = bit(7 - i);
   }
 }
 
