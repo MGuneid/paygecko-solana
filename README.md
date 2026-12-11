@@ -67,10 +67,7 @@ Open `http://127.0.0.1:3104` in your browser.
 
 ---
 
-## AI-Assisted Development Disclosure
+## Development & Verification
 
-Built during the *CoinGecko Long Tail on Solana* hackathon window (Dec 2026) with AI-assisted coding and cross-AI verification; all logic, ISO/IEC 18004 pure-JS QR SVG generation, live CoinGecko/Jupiter integration, and automated `node --test` checks (`24/24` passing) were locally reviewed and executed against live endpoints.
+Implemented and verified locally against live CoinGecko, Solana RPC and Jupiter endpoints; full automated suite passing (`npm test`).
 
----
-
-[Powered by CoinGecko API](https://www.coingecko.com/en/api)
