@@ -12,7 +12,7 @@
 ## Exact Superteam Earn Form Answers (7/7 Fields)
 
 1. **Public GitHub repository:**
-   `https://github.com/<GITHUB_USER>/paygecko-solana`
+   `https://github.com/MGuneid/paygecko-solana`
 2. **Demo video, up to 3 minutes (YouTube, Loom or X), viewable by anyone with the link:**
    `<VIDEO_URL>`
 3. **Project name and one-line pitch:**
