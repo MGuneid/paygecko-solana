@@ -8,6 +8,7 @@ import {
   MarketClientError,
   SUPPORTED_FIATS,
   SOL_MINT,
+  loadLocalEnv,
 } from './fiatAndTokenClient.mjs';
 import {
   buildSolanaActionMetadata,
@@ -265,7 +266,7 @@ export function createPayGeckoServer({
 
   return http.createServer(async (req, res) => {
     try {
-      const reqUrl = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
+      const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
       const pathname = reqUrl.pathname;
 
       // Read-only Solana Actions / Blink metadata preview routes (CORS open per Actions spec)
@@ -559,6 +560,7 @@ export function createPayGeckoServer({
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  loadLocalEnv();
   const port = Number(process.env.PORT || 3104);
   const host = String(process.env.HOST || '127.0.0.1').trim();
   const server = createPayGeckoServer();

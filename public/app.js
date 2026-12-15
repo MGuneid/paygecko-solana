@@ -1,6 +1,7 @@
 const el = (id) => document.getElementById(id);
 
 let lastBlinkMetadata = null;
+let quoteRequestSeq = 0;
 
 function showError(msg) {
   const banner = el('error-banner');
@@ -26,6 +27,37 @@ async function fetchJson(url, opts = {}) {
     throw new Error(data.error || `HTTP ${res.status}`);
   }
   return data;
+}
+
+function clearQuoteDisplay() {
+  el('safety-badge').className = 'safety-box tone-neutral';
+  el('safety-headline').textContent = 'Ready for Live Quote';
+  el('safety-reasons').textContent = '';
+
+  el('pay-amount-hero').textContent = '—';
+  el('usdc-settlement-line').textContent = 'Merchant receives: —';
+  el('fx-rate-line').textContent = 'Live CoinGecko FX: —';
+
+  const qrContainer = el('qr-container');
+  qrContainer.textContent = '';
+  const qrSpan = document.createElement('span');
+  qrSpan.className = 'muted';
+  qrSpan.textContent = 'QR code renders on live quote';
+  qrContainer.appendChild(qrSpan);
+
+  el('solana-pay-uri').value = '';
+  el('copy-uri-btn').disabled = true;
+
+  lastBlinkMetadata = null;
+  const blinkBox = el('blink-preview-box');
+  blinkBox.textContent = '';
+  blinkBox.classList.add('hidden');
+  el('toggle-blink-btn').textContent = 'Show Blink JSON Preview';
+
+  el('liquidity-metric').textContent = '—';
+  el('impact-metric').textContent = '—';
+  el('route-metric').textContent = '—';
+  el('endpoints-list').textContent = '—';
 }
 
 function renderQuote(data) {
@@ -96,9 +128,11 @@ function renderQuote(data) {
 
 async function submitQuote(evt) {
   if (evt) evt.preventDefault();
+  const reqSeq = ++quoteRequestSeq;
   const btn = el('generate-quote-btn');
   btn.disabled = true;
   btn.textContent = 'Checking CoinGecko FX & Jupiter Route…';
+  clearQuoteDisplay();
   try {
     const customMint = el('custom-mint-input').value.trim();
     const payTokenMint = customMint || el('pay-token-select').value;
@@ -115,12 +149,17 @@ async function submitQuote(evt) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
+    if (reqSeq !== quoteRequestSeq) return;
     renderQuote(quote);
   } catch (err) {
+    if (reqSeq !== quoteRequestSeq) return;
+    clearQuoteDisplay();
     showError(err.message || 'Unable to generate quote.');
   } finally {
-    btn.disabled = false;
-    btn.textContent = 'Calculate Live Quote & Safety Check';
+    if (reqSeq === quoteRequestSeq) {
+      btn.disabled = false;
+      btn.textContent = 'Calculate Live Quote & Safety Check';
+    }
   }
 }
 
@@ -148,6 +187,7 @@ async function init() {
     el('fiat-amount').value = '8.50';
     el('fiat-currency').value = 'CAD';
     el('custom-mint-input').value = '';
+    el('pay-token-select').value = 'So11111111111111111111111111111111111111112';
     el('memo-input').value = 'Latte + Croissant';
     submitQuote();
   });
@@ -157,7 +197,11 @@ async function init() {
     el('fiat-amount').value = '120.00';
     el('fiat-currency').value = 'EUR';
     el('custom-mint-input').value = '';
-    el('pay-token-select').value = 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN';
+    const jupMint = 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN';
+    const sel = el('pay-token-select');
+    if ([...sel.options].some((o) => o.value === jupMint)) {
+      sel.value = jupMint;
+    }
     el('memo-input').value = 'Invoice #2026-12';
     submitQuote();
   });

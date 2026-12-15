@@ -1,8 +1,43 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
 /**
  * Server-side CoinGecko & Jupiter Lite market client for PayGecko.
  * Zero hardcoded fallback prices: every fiat rate, token reserve, security flag,
  * and swap quote comes from live HTTP calls or an injected fetch implementation in tests.
  */
+
+const OVERRIDABLE_ENV_KEYS = new Set(['COINGECKO_API_KEY', 'COINGECKO_API_TIER']);
+
+export function loadLocalEnv(cwd = process.cwd()) {
+  const envPath = path.join(cwd, '.env');
+  if (!fs.existsSync(envPath)) return;
+  let raw = '';
+  try {
+    raw = fs.readFileSync(envPath, 'utf-8');
+  } catch {
+    return;
+  }
+  for (const rawLine of raw.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const eqIdx = line.indexOf('=');
+    if (eqIdx <= 0) continue;
+    let key = line.slice(0, eqIdx).trim();
+    if (key.startsWith('export ')) key = key.slice(7).trim();
+    if (!key || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
+    let val = line.slice(eqIdx + 1).trim();
+    if (
+      val.length >= 2 &&
+      ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'")))
+    ) {
+      val = val.slice(1, -1);
+    }
+    if (OVERRIDABLE_ENV_KEYS.has(key) || process.env[key] === undefined) {
+      process.env[key] = val;
+    }
+  }
+}
 
 export const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 export const SOL_MINT = 'So11111111111111111111111111111111111111112';
@@ -55,15 +90,18 @@ export class MarketClientError extends Error {
 
 export class FiatAndTokenClient {
   constructor({
-    apiKey = process.env.COINGECKO_API_KEY || '',
-    tier = process.env.COINGECKO_API_TIER || 'demo',
+    apiKey,
+    tier,
     fetchImpl = globalThis.fetch,
     cacheTtlMs = 60_000,
     timeoutMs = 12_000,
     jupiterBaseUrl = 'https://lite-api.jup.ag',
   } = {}) {
-    this.apiKey = String(apiKey || '').trim();
-    this.tier = String(tier || 'demo').trim().toLowerCase() === 'pro' ? 'pro' : 'demo';
+    loadLocalEnv();
+    const resolvedApiKey = apiKey !== undefined ? apiKey : (process.env.COINGECKO_API_KEY || '');
+    const resolvedTier = tier !== undefined ? tier : (process.env.COINGECKO_API_TIER || 'demo');
+    this.apiKey = String(resolvedApiKey || '').trim();
+    this.tier = String(resolvedTier || 'demo').trim().toLowerCase() === 'pro' ? 'pro' : 'demo';
     this.fetchImpl = fetchImpl;
     this.cacheTtlMs = cacheTtlMs;
     this.timeoutMs = timeoutMs;

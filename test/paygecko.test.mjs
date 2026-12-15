@@ -1,11 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
 
 import { encodeQrMatrix, renderQrSvg } from '../src/qrSvg.mjs';
 import {
   FiatAndTokenClient,
   SOL_MINT,
   USDC_MINT,
+  loadLocalEnv,
 } from '../src/fiatAndTokenClient.mjs';
 import {
   buildSolanaActionMetadata,
@@ -519,8 +524,13 @@ test('17. HTTP GET /api/currencies and /api/tokens return CoinGecko attribution'
   }
 });
 
-test('18. Live smoke test: PayGecko server pulls live CoinGecko FX, token safety, and Jupiter Lite quote', async () => {
-  const server = createPayGeckoServer({ client: new FiatAndTokenClient() });
+const livePayClient = new FiatAndTokenClient();
+const LIVE_SKIP = livePayClient.apiKey
+  ? false
+  : 'COINGECKO_API_KEY not set (live integration test skipped)';
+
+test('18. Live smoke test: PayGecko server pulls live CoinGecko FX, token safety, and Jupiter Lite quote', { skip: LIVE_SKIP }, async () => {
+  const server = createPayGeckoServer({ client: livePayClient });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   try {
     const base = `http://127.0.0.1:${server.address().port}`;
@@ -761,6 +771,89 @@ test('24. null JSON body returns 400, >16KB body returns HTTP 413 JSON cleanly, 
     assert.equal(bigRes.status, 413);
     const bigData = await bigRes.json();
     assert.equal(bigData.code, 'BODY_TOO_LARGE');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('25. loadLocalEnv loads .env values cleanly from a temp folder and restores env vars', () => {
+  const prevKey = process.env.COINGECKO_API_KEY;
+  const prevTier = process.env.COINGECKO_API_TIER;
+  const prevCustom = process.env.PAYGECKO_TEST_CUSTOM;
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'paygecko-env-'));
+  try {
+    // Absent .env returns silently
+    loadLocalEnv(tmpDir);
+
+    delete process.env.PAYGECKO_TEST_CUSTOM;
+    process.env.COINGECKO_API_KEY = 'old-key';
+    process.env.COINGECKO_API_TIER = 'demo';
+
+    fs.writeFileSync(
+      path.join(tmpDir, '.env'),
+      [
+        '# comment line',
+        '',
+        'COINGECKO_API_KEY="cg-test-quoted-key"',
+        "COINGECKO_API_TIER='pro'",
+        'PAYGECKO_TEST_CUSTOM=hello_world',
+      ].join('\n'),
+      'utf-8',
+    );
+
+    loadLocalEnv(tmpDir);
+    assert.equal(process.env.COINGECKO_API_KEY, 'cg-test-quoted-key');
+    assert.equal(process.env.COINGECKO_API_TIER, 'pro');
+    assert.equal(process.env.PAYGECKO_TEST_CUSTOM, 'hello_world');
+  } finally {
+    if (prevKey === undefined) delete process.env.COINGECKO_API_KEY;
+    else process.env.COINGECKO_API_KEY = prevKey;
+    if (prevTier === undefined) delete process.env.COINGECKO_API_TIER;
+    else process.env.COINGECKO_API_TIER = prevTier;
+    if (prevCustom === undefined) delete process.env.PAYGECKO_TEST_CUSTOM;
+    else process.env.PAYGECKO_TEST_CUSTOM = prevCustom;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('26. Malformed Host header over raw http.request to /api/health returns 200 or 403 cleanly (never 500)', async () => {
+  const fake = makeFakeFetch();
+  const client = new FiatAndTokenClient({ fetchImpl: fake.impl });
+  const server = createPayGeckoServer({ client });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const port = server.address().port;
+    const rawRequest = (headers) =>
+      new Promise((resolve, reject) => {
+        const req = http.request(
+          {
+            hostname: '127.0.0.1',
+            port,
+            path: '/api/health',
+            method: 'GET',
+            headers,
+          },
+          (res) => {
+            const chunks = [];
+            res.on('data', (c) => chunks.push(c));
+            res.on('end', () => {
+              resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString('utf-8') });
+            });
+          },
+        );
+        req.on('error', reject);
+        req.end();
+      });
+
+    const resNoOrigin = await rawRequest({ Host: 'bad host header!!' });
+    assert.ok(resNoOrigin.status === 200 || resNoOrigin.status === 403);
+    assert.notEqual(resNoOrigin.status, 500);
+
+    const resWithOrigin = await rawRequest({
+      Host: 'bad host header!!',
+      Origin: 'https://untrusted.example',
+    });
+    assert.equal(resWithOrigin.status, 403);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

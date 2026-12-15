@@ -67,7 +67,24 @@ Open `http://127.0.0.1:3104` in your browser.
 
 ---
 
+## How Solana is used
+
+- **Native SOL & SPL token mints:** Supports native `SOL` (`So11111111111111111111111111111111111111112`), `USDC`, `PYUSD`, `JUP`, `BONK`, `WIF`, `JitoSOL`, `mSOL`, and any custom Base58 Solana SPL token mint.
+- **Jupiter Lite swap quotes:** Queries Jupiter Lite (`/swap/v1/quote` in `ExactOut` mode, falling back to `ExactIn` when needed) to price non-USDC tokens against the merchant's USDC invoice target and surface live price impact and DEX route labels.
+- **RFC-3986 Solana Pay URIs & SVG QR codes:** Builds compliant `solana:<merchant>?amount=...` URIs (omitting `spl-token` for native SOL, including `spl-token=<mint>` for SPL tokens, and compacting fields cleanly under the 287-byte QR ceiling) rendered via a pure-JS ISO/IEC 18004 SVG QR generator (`src/qrSvg.mjs`), and withholds QRs automatically on `BLOCKED` safety verdicts.
+- **Read-only Blink metadata preview routes:** Exposes CORS-open Solana Actions metadata routes (`GET /actions.json` and `GET /api/actions/pay`) returning `X-Action-Version: 2.1.3` preview metadata for inspection.
+- **Strictly read-only scope:** PayGecko never stores private keys, constructs or signs transactions, or executes live swaps.
+
+---
+
+## Screenshots
+
+![PayGecko SOL Checkout](docs/screenshots/01-checkout-sol.png)
+![PayGecko JUP Invoice & Blink Preview](docs/screenshots/02-invoice-jup-blink.png)
+
+---
+
 ## Development & Verification
 
-Implemented and verified locally against live CoinGecko, Solana RPC and Jupiter endpoints; full automated suite passing (`npm test`).
+Implemented and verified locally against CoinGecko, Solana, and Jupiter endpoints; full 26-test automated suite passes cleanly via `npm test` (`26/26`).
 
