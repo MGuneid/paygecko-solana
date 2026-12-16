@@ -4,7 +4,7 @@
 **Attribution:** [Powered by CoinGecko API](https://www.coingecko.com/en/api)
 
 - **Live demo:** `<LIVE_URL>`
-- **Demo video:** `<VIDEO_URL>`
+- **Demo video:** https://youtu.be/_meIdKQ_b2Q
 
 PayGecko lets everyday merchants price an invoice in their local currency (`CAD`, `USD`, `EUR`, `GBP`, `AUD`, `JPY`, `NGN`, `PHP`, `MYR`) while customers pay in **any Solana token** (`SOL`, `USDC`, `PYUSD`, `JUP`, `BONK`, `WIF`, `JitoSOL`, `mSOL`, or any custom SPL mint). PayGecko values the local invoice in USDC via CoinGecko FX, checks live pool depth, token->USDC Jupiter slippage, and token safety flags in plain English (`SAFE`, `CAUTION`, or `BLOCKED`), withholds QRs on `BLOCKED` verdicts, and renders a scannable Solana Pay transfer QR (`solana:<merchant>?...`) alongside a read-only Blink metadata preview.
 

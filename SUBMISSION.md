@@ -5,7 +5,7 @@
 - **Deadline:** Tue 15 Dec 2026, 23:59:59 UTC (4:59 PM Calgary MST)
 - **Attribution:** [Powered by CoinGecko API](https://www.coingecko.com/en/api)
 - **Live demo slot:** `<LIVE_URL>`
-- **Demo video slot:** `<VIDEO_URL>`
+- **Demo video slot:** https://youtu.be/_meIdKQ_b2Q
 
 ---
 
@@ -14,7 +14,7 @@
 1. **Public GitHub repository:**
    `https://github.com/MGuneid/paygecko-solana`
 2. **Demo video, up to 3 minutes (YouTube, Loom or X), viewable by anyone with the link:**
-   `<VIDEO_URL>`
+   https://youtu.be/_meIdKQ_b2Q
 3. **Project name and one-line pitch:**
    `PayGecko: a "pay with any Solana token" checkout and Blink companion that prices invoices in 9 local currencies via CoinGecko FX, verifies liquidity and safety in plain English, and renders a zero-dependency Solana Pay QR code. Live: <LIVE_URL>`
 4. **What role does Coingecko API play in your project?**
